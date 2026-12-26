@@ -89,7 +89,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("~Avg", "Preview. Pause for a full scan"),
             ("Procs/Root", "Current procs divided by roots"),
             ("Tab ×2", "Stacked count from memory"),
-            ("Narrow", "See Avg on Processes chart"),
+            ("o", "Toggle gold procs on memory"),
             ("*", "Present at paused cursor"),
         ],
     ),
@@ -436,7 +436,78 @@ fn bars(d: &Dashboard, k: &str, family: Option<&str>, width: usize) -> Vec<Optio
     }
     bins
 }
+const GOLD: u8 = 221;
+
+// Each Braille cell has two columns of four dots. Join each reading to
+// its neighbors halfway across the gap, leaving unsampled columns empty.
+fn trend(values: &[Option<Bar>], rows: usize, scale: usize) -> Vec<u8> {
+    let mut dots = vec![0; values.len() * rows];
+    let mut previous = None;
+    for (x, bar) in values.iter().enumerate() {
+        let Some(b) = bar else {
+            previous = None;
+            continue;
+        };
+        let y = ((1. - b.total / scale as f64) * (rows * 4 - 1) as f64).round() as usize;
+        let mut mark = |column: usize, side: usize, row: usize| {
+            dots[column * rows + row / 4] |= [[1, 2, 4, 64], [8, 16, 32, 128]][side][row % 4];
+        };
+        mark(x, 0, y);
+        mark(x, 1, y);
+        if let Some(last) = previous {
+            let mid = (last + y) / 2;
+            for r in usize::min(last, mid)..=last.max(mid) {
+                mark(x - 1, 1, r);
+            }
+            for r in y.min(mid)..=y.max(mid) {
+                mark(x, 0, r);
+            }
+        }
+        previous = Some(y);
+    }
+    dots
+}
+
 impl Canvas<'_> {
+    fn process_line(&mut self, y: usize, rows: usize, counts: &[Option<Bar>], peak: usize) {
+        let unit = if peak > 100 {
+            25
+        } else if peak > 20 {
+            10
+        } else if peak > 5 {
+            5
+        } else {
+            1
+        };
+        let scale = peak.max(1).div_ceil(unit) * unit;
+        self.right(y, &scale.to_string(), fg(GOLD));
+        if rows >= 2 {
+            self.right(y + rows - 1, "0", fg(GOLD))
+        }
+        if rows >= 5 && scale.is_multiple_of(2) {
+            self.right(y + rows / 2, &(scale / 2).to_string(), fg(GOLD))
+        }
+        let dots = trend(counts, rows, scale);
+        for (i, &bits) in dots.iter().enumerate().filter(|(_, bits)| **bits != 0) {
+            let x = 12 + i / rows;
+            let row = y + i % rows;
+            let cell = &mut self.b[(x as u16, row as u16)];
+            // Darken the harness color behind the gold trace for contrast.
+            let fill = match cell.symbol() {
+                "▁" | "▂" | "▃" => cell.bg,
+                _ => cell.fg,
+            };
+            let tint = match fill {
+                Color::Indexed(75) => 24,
+                Color::Indexed(215) => 94,
+                Color::Indexed(79) => 23,
+                Color::Indexed(221) => 58,
+                _ => 234,
+            };
+            cell.set_char(char::from_u32(0x2800 + bits as u32).unwrap())
+                .set_style(bg(fg(GOLD).bold(), tint));
+        }
+    }
     fn graph(
         &mut self,
         d: &Dashboard,
@@ -446,7 +517,9 @@ impl Canvas<'_> {
         family: Option<&str>,
         ticks: bool,
     ) {
-        let n = self.w - 12;
+        let overlay =
+            d.view == 1 && d.path.is_empty() && !d.hide_counts && matches!(k, "foot" | "rss");
+        let n = self.w - 12 - if overlay { 6 } else { 0 };
         let bins = bars(d, k, family, n);
         let max = bins.iter().flatten().map(|b| b.total).reduce(f64::max);
         let limit = match k {
@@ -487,7 +560,31 @@ impl Canvas<'_> {
             label.chars().take(self.w - 17).collect::<String>(),
             family.map_or(head(), |v| fg(color(v)).bold()),
         );
-        self.right(y, &format!("max {}", fmt(k, max)), dim());
+        let counts = overlay.then(|| bars(d, "count", None, n));
+        let peak = counts
+            .as_ref()
+            .and_then(|v| v.iter().flatten().map(|b| b.total as usize).max());
+        let memory_max = format!("max {}", fmt(k, max));
+        if overlay {
+            let p = peak.map_or("n/a".into(), |n| n.to_string());
+            let legend = if self.w >= 72
+                && let Some(mean) = d.window.stats.mean("count", ALL)
+            {
+                format!("⠶ Procs  avg {mean:.1}  peak {p}")
+            } else {
+                format!("⠶ Procs peak {p}")
+            };
+            let pos = self.w - legend.chars().count();
+            self.right(y, &legend, fg(GOLD).bold());
+            let space = pos.saturating_sub(label.chars().count() + 1);
+            if space > memory_max.len() {
+                self.put(y, label.chars().count() + 1, &memory_max, dim());
+            } else if space > fmt(k, max).len() {
+                self.put(y, label.chars().count() + 1, fmt(k, max), dim());
+            }
+        } else {
+            self.right(y, &memory_max, dim());
+        }
         let rows = height.saturating_sub(1 + ticks as usize);
         if rows == 0 {
             return;
@@ -562,6 +659,9 @@ impl Canvas<'_> {
                 }
             }
         }
+        if let (Some(counts), Some(peak)) = (counts, peak) {
+            self.process_line(y + 1, rows, &counts, peak);
+        }
         if ticks {
             let m = if n >= 73 && d.seconds() <= 3600. {
                 7
@@ -573,7 +673,7 @@ impl Canvas<'_> {
                 let ts = d.end - d.seconds() * (m - i - 1) as f64 / (m - 1) as f64;
                 let s = date(ts, if d.seconds() > DAY { "%m/%d" } else { "%H:%M" });
                 let (x, s) = if i + 1 == m {
-                    (self.w - 6, format!("{s}┘"))
+                    (12 + n - 6, format!("{s}┘"))
                 } else {
                     (x, format!("{}{s}", if i == 0 { "└" } else { "┬" }))
                 };
@@ -1009,9 +1109,34 @@ pub fn render(f: &mut Frame, d: &mut Dashboard) {
         "Tab next chart  e restore  ? help  q quit"
     } else if d.view == 4 {
         "← back  m/c sort  a scope  p peak  ? help"
+    } else if w >= 82 && d.view == 1 && d.path.is_empty() && d.panel.is_multiple_of(6) {
+        "↑↓ select  → inspect  Tab chart  o procs  +/- range  [] move  ? help"
     } else if w >= 73 {
         "↑↓ select  → inspect  ← back  Tab chart  +/- range  [] move  ? help"
     } else {
         "↑↓ select  → inspect  ← back  Tab chart  ? help"
     })
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+    #[test]
+    fn gaps_break_the_line_and_zero_reaches_the_baseline() {
+        let bars = [Some(Bar::one(75, 10.)), None, Some(Bar::one(75, 0.))];
+        assert_eq!(trend(&bars, 2, 10), [9, 0, 0, 0, 0, 192]);
+    }
+    #[test]
+    fn sharp_changes_join_in_both_directions() {
+        let bars = [
+            Some(Bar::one(75, 0.)),
+            Some(Bar::one(75, 100.)),
+            Some(Bar::one(75, 0.)),
+        ];
+        let dots = trend(&bars, 5, 100);
+        for row in 0..5 {
+            assert_ne!(dots[row] | dots[5 + row], 0);
+            assert_ne!(dots[5 + row] | dots[10 + row], 0);
+        }
+    }
 }

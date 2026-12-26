@@ -55,6 +55,7 @@ pub struct Dashboard {
     pub panel: usize,
     pub expanded: bool,
     pub rss: bool,
+    pub hide_counts: bool,
     pub cpu: bool,
     pub aggregate: bool,
     pub help: Option<usize>,
@@ -316,6 +317,7 @@ impl Dashboard {
             }
             Char('a') => self.aggregate = !self.aggregate,
             Char('r') => self.rss = !self.rss,
+            Char('o') if self.view == 1 => self.hide_counts = !self.hide_counts,
             Char('e') if self.view != 4 => self.expanded = !self.expanded,
             Tab if self.view != 4 => {
                 self.panel += 1;
@@ -530,6 +532,12 @@ mod tests {
             for word in ["[30m]", "Footprint", "HARNESSES", "ORCHE-PLEXERS", "LIVE"] {
                 assert!(home.contains(word))
             }
+            assert!(home.contains("⠶ Procs") && home.contains("peak 2"));
+            d.handle(K::Char('o'), db);
+            assert!(!screen(&mut d, w, h).contains("⠶ Procs"));
+            d.handle(K::Char('r'), db);
+            d.handle(K::Char('o'), db);
+            assert!(screen(&mut d, w, h).contains("⠶ Procs"));
             for text in ["Codex 0", "(root)"] {
                 d.handle(K::Right, db);
                 assert!(screen(&mut d, w, h).contains(text))
@@ -698,5 +706,27 @@ mod tests {
         assert_eq!(roundtrip.reading().mean("work", "Rex"), Some(3.));
         assert_eq!(roundtrip.reading().mean("count", "Codex"), Some(0.5));
         assert_eq!(roundtrip.maxima.unwrap().total.4, 99);
+    }
+    #[test]
+    fn overlay_uses_independent_peaks_and_excludes_unattributed() {
+        let mut tmp = Db::new();
+        let db = &mut tmp.store;
+        let t = now() - 20.;
+        db.append(&sample(t, &[("Codex", 1024 * 1024 * 1024), (UNKNOWN, 9)]))
+            .unwrap();
+        db.append(&sample(
+            t + 10.,
+            &[("Codex", 10), ("Codex", 11), ("Claude", 12), (UNKNOWN, 1)],
+        ))
+        .unwrap();
+        let mut d = load(db);
+        let view = screen(&mut d, 100, 25);
+        assert!(view.contains("max 1.0GiB"));
+        assert!(view.contains("Procs  avg 2.0  peak 3"));
+        d.handle(K::Char(' '), db);
+        d.handle(K::Home, db);
+        assert!(screen(&mut d, 100, 25).contains("▲"));
+        d.handle(K::Right, db);
+        assert!(!screen(&mut d, 100, 25).contains("⠶ Procs"));
     }
 }

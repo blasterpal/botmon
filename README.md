@@ -73,6 +73,14 @@ Small terminals scroll selected rows into view.
 
 ## Read process counts
 
+The overview overlays a gold process-count line on both Footprint and RSS.
+Read memory on the left and processes on the right. Press **o** to hide
+or restore the line. It rounds the underlying bar to the nearest full
+terminal cell where the two overlap. Missing observations leave gaps.
+Each column shows the highest memory and process readings independently.
+Their peaks can occur at different moments within the column. The table
+shows the actual values at the selected reading.
+
 Press **Tab** twice from memory to see the stacked Processes chart.
 **Procs** counts the harness roots and their observed descendants once.
 **Procs/Root** divides this count by the roots at the cursor. One root may
