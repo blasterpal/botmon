@@ -11,18 +11,17 @@ tested the dashboard and provided feedback.
 ## Install on Apple Silicon with Homebrew
 
 The tap lives in this repository. Homebrew installs the compiled binary.
-It needs no Rust, Python or Node runtime.
+It needs no Rust, Python or Node runtime. Review the [formula](Formula/botmon.rb)
+before trusting it. On older versions of Homebrew without `brew trust`,
+skip that line.
 
 ```sh
 brew tap blasterpal/botmon https://github.com/blasterpal/botmon.git
+brew trust --formula blasterpal/botmon/botmon
 brew install botmon
 brew services start botmon
 botmon
 ```
-
-If Homebrew asks you to trust the formula, review
-[Formula/botmon.rb](Formula/botmon.rb), run
-`brew trust --formula blasterpal/botmon/botmon` and retry the install.
 
 The service starts now and at login. Run it as your own user without
 `sudo`. It records a local sample every ten seconds, even when the
