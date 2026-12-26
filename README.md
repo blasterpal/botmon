@@ -4,6 +4,11 @@ Track CPU, memory and process counts for Codex, Claude Code, OpenCode
 and other coding agents on macOS. Compare live usage with up to 30 days
 of local history and inspect the helpers running under each agent.
 
+![Botmon showing memory by harness and a gold process-count line on a 32 GiB Mac](docs/botmon.png)
+
+*Demo data for a 32 GiB Mac. The bars show memory by harness and the gold
+line tracks process count over the same 30 minutes.*
+
 **ChatGPT (OpenAI) wrote the code and tests for both the original Python
 implementation and the Rust port.** Hank Beaver directed the product,
 tested the dashboard and provided feedback.
