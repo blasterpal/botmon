@@ -1,9 +1,9 @@
 class Botmon < Formula
   desc "Monitor resource usage and history for local coding agents"
   homepage "https://github.com/blasterpal/botmon"
-  url "https://github.com/blasterpal/botmon/releases/download/v0.1.0/botmon-0.1.0-aarch64-apple-darwin.tar.gz"
-  version "0.1.0"
-  sha256 "f3e655ae70c0819b4dc3cdf28b2c3d2f259a75652aaf4eb6b23afeed4abb7146"
+  url "https://github.com/blasterpal/botmon/releases/download/v0.1.1/botmon-0.1.1-aarch64-apple-darwin.tar.gz"
+  version "0.1.1"
+  sha256 "ea5e7a2272e02408765d41d8f970c002b755b0d70c0f89d7b97a168ab02d063e"
 
   depends_on arch: :arm64
   depends_on :macos

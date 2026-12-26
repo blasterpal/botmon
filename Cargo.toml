@@ -1,7 +1,7 @@
 [package]
 name = "botmon"
 authors = ["ChatGPT (OpenAI)"]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Monitor resource usage and history for local coding agents on macOS"
 readme = "README.md"
