@@ -1,0 +1,24 @@
+[package]
+name = "botmon"
+authors = ["ChatGPT (OpenAI)"]
+version = "0.1.0"
+edition = "2024"
+description = "Monitor resource usage and history for local coding agents on macOS"
+readme = "README.md"
+repository = "https://github.com/blasterpal/botmon"
+include = ["src/**/*.rs", "Cargo.toml", "Cargo.lock", "README.md"]
+publish = false
+
+[dependencies]
+anyhow = "1"
+libc = "0.2"
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+crossterm = "0.28"
+rusqlite = "0.37"
+serde = {version="1", features=["derive"]}
+serde_json = {version="1", features=["float_roundtrip"]}
+flate2 = {version="1", default-features=false, features=["zlib"]}
+chrono = {version="0.4", default-features=false, features=["clock"]}
+mach2 = "0.5"
+[profile.release]
+strip = true
