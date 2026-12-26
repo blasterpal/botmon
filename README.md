@@ -8,6 +8,15 @@ you can see which agents and helpers were running.
 
 *Demo with simulated readings for a 32 GiB Mac.*
 
+> [!TIP]
+> **Press <kbd>Tab</kbd> to switch charts in the overview.**
+>
+> From the opening chart, press it **once for CPU** or **twice for process count**.
+>
+> **Memory** → **Agent CPU** → **Processes** → **Host GPU** → **Compress/s** → **Decompress/s** → **Memory**
+
+[Install](#install-on-apple-silicon-with-homebrew) · [Keyboard shortcuts](#keyboard-shortcuts) · [Investigate a spike](#investigate-a-spike)
+
 ## Install on Apple Silicon with Homebrew
 
 Review the [Homebrew formula](Formula/botmon.rb), then run these commands
@@ -22,36 +31,58 @@ botmon
 ```
 
 The background service records a reading every 10 seconds and starts at login.
-Press **q** to close the dashboard. Collection continues. Run `botmon` to reopen it.
+Run `botmon` any time to reopen the dashboard.
+
+## Keyboard shortcuts
+
+<kbd>1</kbd> Overview · <kbd>2</kbd> Compare agents · <kbd>3</kbd> Memory pressure · <kbd>4</kbd> Processes
+
+| In the overview | What it does |
+|---|---|
+| <kbd>Tab</kbd> | Switch to the next chart |
+| <kbd>o</kbd> | Show or hide the gold process line on memory charts |
+| <kbd>r</kbd> | Switch between memory footprint and resident memory (RSS) |
+| <kbd>e</kbd> | Expand the chart or restore the tables |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Select a tool, agent or helper |
+| <kbd>→</kbd> or <kbd>Enter</kbd> | Open the selected tool or agent |
+| <kbd>←</kbd> | Go back one level |
+| <kbd>Esc</kbd> | Return to the overview |
+| <kbd>?</kbd> | Open help |
+| <kbd>q</kbd> | Close the dashboard and keep recording |
+
+| History | What it does |
+|---|---|
+| <kbd>Space</kbd> | Pause or resume the live view |
+| <kbd>+</kbd> <kbd>-</kbd> | Widen or narrow the time range, from 5 minutes to 30 days |
+| <kbd>[</kbd> <kbd>]</kbd> | Move back or forward one full time range |
+| <kbd>,</kbd> <kbd>.</kbd> | Step back or forward one reading |
+| <kbd>L</kbd> | Jump to the latest readings |
 
 ## Read the dashboard
 
 The dashboard opens with the last 30 minutes of activity. Read the **colored
 bars** against the left scale for memory by tool. The **gold line** tracks
-process count on the right scale. Press **o** to toggle it or **Tab** to
-switch charts.
+process count on the right scale.
 
 If memory climbs while the line stays flat, check which processes grew.
 If both climb together, look for new agents or helpers.
 
 **Pressure** tells you how well the whole Mac is handling memory demand.
 **Comp** is the amount of RAM holding compressed data. A large number alone
-doesn't tell you whether your Mac is slowing down. Press **3** to see how
+doesn't tell you whether your Mac is slowing down. Press <kbd>3</kbd> to see how
 quickly macOS is compressing data or moving it to disk.
 
 ## Investigate a spike
 
-1. Press **4** for processes. Use `+` or `-` to change the time range
-   and `[` or `]` to move through history.
-2. Press **Space** if you're still live. For ranges over 30 minutes, wait
-   for the scan to finish so you can see processes that have already exited.
-3. Press **m** to sort by memory or **c** for CPU. Select a tool with **↑ ↓**,
-   then press **Enter** to see its instances. Select one and press
-   **Enter** again to see its helpers.
-4. Select a process and press **p** to zoom in on its peak.
+1. **Pause the chart.** Press <kbd>4</kbd> for processes, then <kbd>Space</kbd> to pause.
+   Use <kbd>[</kbd> to look further back. For ranges over 30 minutes, let the
+   scan finish to include processes that have already exited.
+2. **Choose what to sort by.** Press <kbd>m</kbd> for memory or <kbd>c</kbd> for CPU.
+3. **Follow the process tree.** Use <kbd>↑</kbd> <kbd>↓</kbd> to select a row at each level.
 
-Press **←** to go back one level, **Esc** for the overview, **L** for live
-readings or **?** for all shortcuts.
+   **Tool** → <kbd>Enter</kbd> → **Agent** → <kbd>Enter</kbd> → **Helpers**
+
+4. **Zoom in.** Select a process and press <kbd>p</kbd> to see five minutes around its peak.
 
 ## What gets counted?
 
