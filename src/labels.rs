@@ -59,7 +59,7 @@ pub fn workspace(name: &str) -> Option<&'static str> {
     match name {
         "rex" => Some("Rex"),
         "rex server" => Some("Rex"),
-        "herdr" => Some("Herdr"),
+        "herdr" | "herdr-core" => Some("Herdr"),
         "herdr server" => Some("Herdr"),
         "t3 code" => Some("T3 Code"),
         "t3code" => Some("T3 Code"),

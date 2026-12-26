@@ -1,3 +1,4 @@
+mod context;
 mod dashboard;
 mod display;
 mod gpu;
@@ -18,12 +19,12 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_else(|| "view".into());
     if args.next().is_some() {
-        bail!("Usage: {NAME} [view|collect]")
+        bail!("Usage: {NAME} [view|collect|--no-context]")
     }
     match cmd.as_str() {
         "-h" | "--help" => {
             println!(
-                "{NAME} • local agent resource monitor for macOS\n\n  {NAME} collect   Save readings every 10 seconds\n  {NAME}           Open the dashboard (? for help, q to quit)\n\n{CREDITS}"
+                "{NAME} • local agent resource monitor for macOS\n\n  {NAME} collect   Save readings every 10 seconds\n  {NAME} --no-context   Start with live labels hidden\n  {NAME}           Open the dashboard (? for help, q to quit)\n\n{CREDITS}"
             );
             return Ok(());
         }
@@ -31,15 +32,15 @@ fn main() -> Result<()> {
             println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        "collect" | "view" => {}
-        _ => bail!("Usage: {NAME} [view|collect]"),
+        "collect" | "view" | "--no-context" => {}
+        _ => bail!("Usage: {NAME} [view|collect|--no-context]"),
     }
     let home = std::env::home_dir()
         .ok_or_else(|| anyhow::anyhow!("No home directory"))?
         .join(PathBuf::from("Library/Application Support/agent-top"));
     store::prepare(&home)?;
-    if cmd == "view" {
-        return dashboard::run(&Store::open(&home)?);
+    if cmd != "collect" {
+        return dashboard::run(&Store::open(&home)?, cmd == "--no-context");
     }
     let _lock = store::lock(&home)?;
     let mut db = Store::open(&home)?;

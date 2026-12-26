@@ -9,6 +9,16 @@ use std::{
     collections::BTreeMap as Map,
     time::{Duration, Instant},
 };
+// Direct shortcuts and Tab follow the same chart order.
+pub const CHARTS: [(&str, &str, &str); 6] = [
+    ("foot", "Mem", "Memory"),
+    ("cpu", "CPU", "Agent CPU"),
+    ("count", "Procs", "Processes"),
+    ("gpu", "GPU", "Host GPU"),
+    ("compress", "Comp/s", "Compress/s"),
+    ("decompress", "Decomp/s", "Decompress/s"),
+];
+
 pub const RANGES: [(&str, f64); 8] = [
     ("5m", 300.),
     ("30m", 1800.),
@@ -58,13 +68,20 @@ pub struct Dashboard {
     pub hide_counts: bool,
     pub cpu: bool,
     pub aggregate: bool,
+    from_all: bool,
     pub help: Option<usize>,
+    pub orphan_selection: Option<String>,
     pub path: PathKey,
     pub labels: Vec<String>,
     pub keys: Vec<String>,
     pub selected: usize,
     pub apps: Vec<String>,
     pub overflow: bool,
+    pub tree_offset: usize,
+    pub tree_rows: usize,
+    pub tree_index: usize,
+    pub tree_id: Option<String>,
+    pub context: crate::context::Context,
     pub error: bool,
     scan: Option<Scan>,
 }
@@ -82,7 +99,7 @@ impl Dashboard {
         self.window.peaks.levels.get(&self.path)
     }
     pub fn peak(&self) -> Option<&Peak> {
-        if self.aggregate && self.view == 4 {
+        if (self.aggregate && self.view == 4) || self.selected_key().is_some_and(|k| k == ALL) {
             Some(&self.window.peaks.data.total)
         } else {
             self.level()?.get(self.selected_key()?)
@@ -203,6 +220,9 @@ impl Dashboard {
         }
         keys.sort_by(|a, b| b.1.total_cmp(&a.1));
         self.keys = keys.into_iter().map(|a| a.0).collect();
+        if self.view == 1 && self.path.is_empty() && !self.keys.is_empty() {
+            self.keys.insert(0, ALL.into());
+        }
         self.selected = self
             .keys
             .iter()
@@ -231,7 +251,15 @@ impl Dashboard {
             self.selected = self.keys.len() + i;
         }
     }
+    fn reset_tree(&mut self) {
+        self.tree_offset = 0;
+        self.tree_index = 0;
+        self.tree_id = None;
+    }
     fn home(&mut self) {
+        if self.view != 1 {
+            self.panel = 0;
+        }
         self.view = 1;
         self.expanded = false;
         self.aggregate = true;
@@ -240,7 +268,23 @@ impl Dashboard {
         self.path.clear();
         self.reorder();
         if let Some(k) = key {
+            let k = if self.from_all { ALL.to_owned() } else { k };
             self.selected = self.keys.iter().position(|x| x == &k).unwrap_or(0)
+        }
+    }
+    fn enter_level(&mut self) {
+        if let Some(key) = self.selected_key().cloned() {
+            let label = self
+                .level()
+                .and_then(|l| l.get(&key))
+                .map(|p| p.0.clone())
+                .unwrap_or_else(|| key.clone());
+            self.labels.push(label);
+            self.path.push(key);
+            self.expanded = false;
+            self.aggregate = false;
+            self.reorder();
+            self.selected = 0;
         }
     }
     fn handle(&mut self, k: K, db: &Store) -> bool {
@@ -258,13 +302,60 @@ impl Dashboard {
             };
             return true;
         }
+        if k == Char('O') || self.orphan_selection.is_some() {
+            if self.orphan_selection.is_some() && matches!(k, Char('O') | Esc | Left | Backspace) {
+                self.orphan_selection = None;
+            } else if k == Char('?') {
+                self.help = Some(0);
+            } else {
+                let rows = self.current().map(Sample::orphans).unwrap_or_default();
+                let i = rows
+                    .iter()
+                    .position(|(r, _)| Some(&r.id) == self.orphan_selection.as_ref())
+                    .unwrap_or(0);
+                let last = rows.len().saturating_sub(1);
+                let index = match k {
+                    Down | Char('j') => i + 1,
+                    Up | Char('k') => i.saturating_sub(1),
+                    PageDown => i + 5,
+                    PageUp => i.saturating_sub(5),
+                    Home => 0,
+                    End => last,
+                    _ => i,
+                }
+                .min(last);
+                self.orphan_selection = Some(
+                    rows.get(index)
+                        .map(|(r, _)| r.id.clone())
+                        .unwrap_or_default(),
+                );
+            }
+            return true;
+        }
         match k {
+            Char('x') if matches!(self.view, 1 | 4) => self.context.enabled = !self.context.enabled,
             Char('?') => self.help = Some(0),
             Esc => self.home(),
-            Char(c @ '1'..='4') => {
+            Tab | Char('1'..='6') => {
+                let chart = match k {
+                    Char(c) => (c as u8 - b'1') as usize,
+                    _ if self.view == 1 => (self.panel + 1) % CHARTS.len(),
+                    _ => 0,
+                };
+                if self.view != 1 {
+                    self.home();
+                }
+                self.panel = chart;
+            }
+            Char('t') => {
                 self.home();
-                self.view = c as u8 - b'0';
-                self.panel = 0
+                self.panel = 0;
+                self.view = 4;
+                self.reorder();
+            }
+            Left | Right if self.view == 1 && self.path.is_empty() => {
+                let n = CHARTS.len();
+                self.panel = (self.panel + if k == Right { 1 } else { n - 1 }) % n;
             }
             Left | Backspace => {
                 if self.expanded {
@@ -272,27 +363,89 @@ impl Dashboard {
                 } else if let Some(key) = self.path.pop() {
                     self.labels.pop();
                     self.reorder();
-                    self.selected = self.keys.iter().position(|x| x == &key).unwrap_or(0)
+                    self.selected = if self.from_all && self.path.is_empty() {
+                        0
+                    } else {
+                        self.keys.iter().position(|x| x == &key).unwrap_or(0)
+                    }
                 } else {
                     self.home()
                 }
             }
-            Right | Enter if matches!(self.view, 1 | 4) && self.path.len() < 2 => {
-                if let Some(key) = self.selected_key().cloned() {
-                    let label = self
-                        .level()
-                        .and_then(|l| l.get(&key))
-                        .map(|p| p.0.clone())
-                        .unwrap_or_else(|| key.clone());
-                    self.labels.push(label);
-                    self.path.push(key);
-                    self.expanded = false;
-                    self.aggregate = false;
-                    self.reorder();
-                    self.selected = 0
+            Right | Enter if self.path.len() < 2 => {
+                let target = if self.view == 1
+                    && self.path.is_empty()
+                    && !self.expanded
+                    && self.tree_rows > 0
+                {
+                    self.current()
+                        .and_then(|s| {
+                            s.rows.iter().find(|r| {
+                                Some(&r.id) == self.tree_id.as_ref()
+                                    && self.selected_key().is_some_and(|k| {
+                                        k == &r.family || (k == ALL && r.family != UNKNOWN)
+                                    })
+                            })
+                        })
+                        .map(|r| (r.family.clone(), r.root.clone(), r.id.clone()))
+                } else {
+                    None
+                };
+                if self.path.is_empty() {
+                    self.from_all = self.selected_key().is_some_and(|k| k == ALL);
+                    if self.from_all {
+                        let Some(index) = self.keys.iter().position(|k| {
+                            target
+                                .as_ref()
+                                .map_or(k != ALL && k != UNKNOWN, |(family, _, _)| k == family)
+                        }) else {
+                            return true;
+                        };
+                        self.selected = index;
+                    }
+                }
+                self.enter_level();
+                if let Some((_, root, id)) = target
+                    && let Some(index) = self.keys.iter().position(|k| *k == root)
+                {
+                    self.selected = index;
+                    if root != id {
+                        self.enter_level();
+                        self.selected = self.keys.iter().position(|k| *k == id).unwrap_or(0);
+                    }
                 }
             }
+            Char('j' | 'k') | PageDown | PageUp
+                if self.view == 1
+                    && self.path.is_empty()
+                    && !self.expanded
+                    && self.tree_rows > 0
+                    && self.tree_id.is_some() =>
+            {
+                let step = if matches!(k, PageDown | PageUp) {
+                    self.tree_rows
+                } else {
+                    1
+                };
+                let down = matches!(k, Char('j') | PageDown);
+                self.tree_index = if down {
+                    self.tree_index.saturating_add(step)
+                } else {
+                    self.tree_index.saturating_sub(step)
+                };
+                if step > 1 {
+                    self.tree_offset = if down {
+                        self.tree_offset.saturating_add(step)
+                    } else {
+                        self.tree_offset.saturating_sub(step)
+                    };
+                }
+                self.tree_id = None;
+            }
             Down | Up | PageDown | PageUp => {
+                if self.path.is_empty() {
+                    self.reset_tree();
+                }
                 let delta = match k {
                     Down => 1,
                     Up => -1,
@@ -319,12 +472,6 @@ impl Dashboard {
             Char('r') => self.rss = !self.rss,
             Char('o') if self.view == 1 => self.hide_counts = !self.hide_counts,
             Char('e') if self.view != 4 => self.expanded = !self.expanded,
-            Tab if self.view != 4 => {
-                self.panel += 1;
-                if self.view != 1 {
-                    self.expanded = true
-                }
-            }
             Char(' ' | 'h' | 'L' | 'l') => {
                 self.paused = matches!(k, Char(' ' | 'h')) && !self.paused;
                 self.reload(db)
@@ -383,13 +530,14 @@ impl Dashboard {
         true
     }
 }
-pub fn run(db: &Store) -> Result<()> {
+pub fn run(db: &Store, hide_context: bool) -> Result<()> {
     let mut d = Dashboard {
         range: 1,
         view: 1,
         aggregate: true,
         ..Default::default()
     };
+    d.context.enabled = !hide_context;
     d.refresh(db)?;
     let mut term = ratatui::init();
     let result = (|| -> Result<()> {
@@ -414,6 +562,15 @@ pub fn run(db: &Store) -> Result<()> {
                 next_scan = Instant::now() + before.elapsed() * 24;
                 dirty |= d.scan.is_none()
             }
+            let live = !d.paused
+                && !d.error
+                && !d.expanded
+                && (!d.path.is_empty() || d.view == 1)
+                && matches!(d.view, 1 | 4)
+                && (0.0..15.0).contains(&(now() - d.end));
+            dirty |= d
+                .context
+                .update(if live { d.samples.get(d.cursor) } else { None });
             if dirty {
                 term.draw(|f| display::render(f, &mut d))?;
                 dirty = false;
@@ -425,9 +582,14 @@ pub fn run(db: &Store) -> Result<()> {
             if event::poll(timeout)? {
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        let code = match (key.code, key.modifiers.contains(KeyModifiers::SHIFT)) {
+                            (K::Up, true) if d.help.is_none() => K::Char('k'),
+                            (K::Down, true) if d.help.is_none() => K::Char('j'),
+                            _ => key.code,
+                        };
                         if (key.modifiers.contains(KeyModifiers::CONTROL)
                             && key.code == K::Char('c'))
-                            || !d.handle(key.code, db)
+                            || !d.handle(code, db)
                         {
                             break;
                         }
@@ -532,14 +694,25 @@ mod tests {
             for word in ["[30m]", "Footprint", "HARNESSES", "ORCHE-PLEXERS", "LIVE"] {
                 assert!(home.contains(word))
             }
-            assert!(home.contains("⠶ Procs") && home.contains("peak 2"));
+            let marker = if h < 25 { "⠶ Procs" } else { "Agent CPU " };
+            assert!(home.lines().skip(4).any(|l| l.contains(marker)) && home.contains("peak 2"));
             d.handle(K::Char('o'), db);
-            assert!(!screen(&mut d, w, h).contains("⠶ Procs"));
+            assert!(
+                !screen(&mut d, w, h)
+                    .lines()
+                    .skip(4)
+                    .any(|l| l.contains(marker))
+            );
             d.handle(K::Char('r'), db);
             d.handle(K::Char('o'), db);
-            assert!(screen(&mut d, w, h).contains("⠶ Procs"));
+            assert!(
+                screen(&mut d, w, h)
+                    .lines()
+                    .skip(4)
+                    .any(|l| l.contains(marker))
+            );
             for text in ["Codex 0", "(root)"] {
-                d.handle(K::Right, db);
+                d.handle(K::Enter, db);
                 assert!(screen(&mut d, w, h).contains(text))
             }
             d.handle(K::Left, db);
@@ -559,11 +732,11 @@ mod tests {
                     assert!(view.contains("max 7.0%"))
                 }
             }
-            for key in ['2', '3', '4', '1', '?'] {
+            for key in ['t', '1', '?'] {
                 d.handle(K::Char(key), db);
                 screen(&mut d, w, h);
             }
-            assert!(screen(&mut d, w, h).contains("Explore"));
+            assert!(screen(&mut d, w, h).contains("Quick keys"));
         }
     }
     #[test]
@@ -670,7 +843,7 @@ mod tests {
         db.append(&sample(t + 1810., &[("Codex", 2)])).unwrap();
         d.refresh(db).unwrap();
         assert_eq!(d.samples.len(), 3);
-        assert_eq!(d.keys, ["Codex"]);
+        assert_eq!(d.keys, [ALL, "Codex"]);
         assert_eq!(d.window.stats.mean("count", "Claude"), Some(2. / 3.));
         for _ in 0..4 {
             d.handle(K::Char('+'), db);
@@ -708,7 +881,93 @@ mod tests {
         assert_eq!(roundtrip.maxima.unwrap().total.4, 99);
     }
     #[test]
-    fn overlay_uses_independent_peaks_and_excludes_unattributed() {
+    fn stacked_charts_share_axis_and_skip_missing_agent_cpu() {
+        let mut tmp = Db::new();
+        let db = &mut tmp.store;
+        let t = now() - 40.;
+        for (i, cpu) in [Some(278.), None, Some(0.)].into_iter().enumerate() {
+            let mut s = sample(t + i as f64 * 15., &[("Codex", 4)]);
+            s.rows[0].cpu = cpu;
+            s.host.cpu = Some(11.);
+            db.append(&s).unwrap();
+        }
+        let mut d = load(db);
+        let view = screen(&mut d, 114, 68);
+        let lines: Vec<_> = view.lines().collect();
+        assert!(lines[4].starts_with("Footprint"));
+        let p = lines
+            .iter()
+            .position(|l| l.starts_with("Processes"))
+            .unwrap();
+        let c = lines
+            .iter()
+            .position(|l| l.starts_with("Agent CPU"))
+            .unwrap();
+        assert!(p > 4 && c > p);
+        for start in [p, c] {
+            assert_eq!(
+                lines[start + 1..]
+                    .iter()
+                    .take_while(|l| l.contains('│'))
+                    .count(),
+                6
+            );
+        }
+        let memory = lines[5..p].join("");
+        assert!(!memory.contains(['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']));
+        assert!(memory.contains(|ch: char| ('\u{2801}'..='\u{28ff}').contains(&ch)));
+        assert!(
+            lines[c].contains("now 0.0%   avg 139.0%   peak 278.0%"),
+            "{}",
+            lines[c]
+        );
+        assert!(lines[c + 1].contains("300%"));
+        for i in [5, p + 1, c + 1] {
+            assert_eq!(lines[i].chars().nth(11), Some('│'));
+        }
+        assert_eq!(view.matches('└').count(), 1);
+    }
+    #[test]
+    fn overview_selection_scopes_every_chart_and_restores_all_after_inspection() {
+        let mut tmp = Db::new();
+        let db = &mut tmp.store;
+        let t = now() - 20.;
+        db.append(&sample(t, &[("Codex", 10), ("Claude", 90)]))
+            .unwrap();
+        db.append(&sample(t + 10., &[("Codex", 60), ("Claude", 20)]))
+            .unwrap();
+        let mut d = load(db);
+        let all = screen(&mut d, 114, 68);
+        assert!(
+            all.contains("Footprint · All harnesses")
+                && all.contains("peak 100.0B")
+                && all.contains("peak 100.0%")
+        );
+        d.handle(K::Char('j'), db);
+        screen(&mut d, 114, 68);
+        d.handle(K::Enter, db);
+        assert_eq!(d.path, ["Claude"]);
+        d.handle(K::Esc, db);
+        assert_eq!(d.selected_key().unwrap(), ALL);
+        d.handle(K::Down, db);
+        let codex = screen(&mut d, 114, 68);
+        for (chart, stats) in [
+            ("Footprint", "now 60.0B   avg 35.0B   peak 60.0B"),
+            ("Processes", "now 1   avg 1.0   peak 1"),
+            ("Agent CPU", "now 60.0%   avg 35.0%   peak 60.0%"),
+        ] {
+            assert!(
+                codex
+                    .lines()
+                    .any(|l| l.starts_with(&format!("{chart} · Codex")) && l.contains(stats)),
+                "{chart}"
+            );
+        }
+        d.handle(K::Up, db);
+        assert_eq!(screen(&mut d, 114, 68), all);
+    }
+    #[test]
+    fn trends_use_independent_peaks_and_exclude_unattributed() {
         let mut tmp = Db::new();
         let db = &mut tmp.store;
         let t = now() - 20.;
@@ -720,13 +979,258 @@ mod tests {
         ))
         .unwrap();
         let mut d = load(db);
-        let view = screen(&mut d, 100, 25);
-        assert!(view.contains("max 1.0GiB"));
-        assert!(view.contains("Procs  avg 2.0  peak 3"));
+        let view = screen(&mut d, 100, 35);
+        assert!(view.contains("peak 1.0GiB"));
+        assert!(view.contains("avg 2.0   peak 3"));
         d.handle(K::Char(' '), db);
         d.handle(K::Home, db);
-        assert!(screen(&mut d, 100, 25).contains("▲"));
-        d.handle(K::Right, db);
-        assert!(!screen(&mut d, 100, 25).contains("⠶ Procs"));
+        assert!(screen(&mut d, 100, 35).contains("▲"));
+        d.handle(K::Enter, db);
+        assert!(
+            !screen(&mut d, 100, 35)
+                .lines()
+                .skip(4)
+                .any(|l| l.starts_with("Agent CPU"))
+        );
+    }
+
+    #[test]
+    fn numbered_charts_match_tab_and_appear_in_help_and_footer() {
+        let mut tmp = Db::new();
+        let db = &mut tmp.store;
+        db.append(&sample(now(), &[("Codex", 4)])).unwrap();
+        for (w, h) in [(48, 14), (80, 24), (104, 25), (128, 35)] {
+            let mut d = load(db);
+            d.handle(K::Char(' '), db);
+            d.handle(K::Char('e'), db);
+            let cursor = d.cursor;
+            for (idx, (_, short, full)) in CHARTS.into_iter().enumerate() {
+                let tab = screen(&mut d, w, h);
+                assert_eq!(d.panel, idx);
+                let title = if idx == 0 { "Footprint" } else { full };
+                assert!(tab.lines().nth(4).unwrap().starts_with(title));
+                let footer = tab.lines().nth(h as usize - 2).unwrap();
+                assert!(
+                    [short, full]
+                        .iter()
+                        .any(|name| footer.contains(&format!("{} {name}", idx + 1))),
+                    "{footer}"
+                );
+                d.handle(K::Tab, db);
+                d.handle(K::Char((b'1' + idx as u8) as char), db);
+                assert_eq!(screen(&mut d, w, h), tab);
+                d.handle(K::Tab, db);
+            }
+            assert_eq!(d.panel, 0);
+            assert!(d.paused && d.expanded);
+            assert_eq!(d.cursor, cursor);
+            d.handle(K::Char('?'), db);
+            let help = screen(&mut d, w, h);
+            for (_, _, full) in CHARTS {
+                assert!(help.contains(full), "{help}")
+            }
+        }
+    }
+    #[test]
+    fn process_lists_grow_with_terminal_and_scroll() {
+        let mut tmp = Db::new();
+        let db = &mut tmp.store;
+        let mut s = sample(now(), &[("Codex", 1); 65]);
+        for row in &mut s.rows[12..] {
+            row.root = "0:1".into();
+            row.parent = "0:1".into();
+            row.name = "Helper".into();
+        }
+        db.append(&s).unwrap();
+        for mode in ['1', 't'] {
+            let mut d = load(db);
+            d.handle(K::Char(mode), db);
+            d.handle(K::Enter, db);
+            assert_eq!(d.keys.len(), 12);
+            let roots = screen(&mut d, 80, 24);
+            let rows = |screen: &str, name: &str| {
+                screen
+                    .lines()
+                    .filter(|line| {
+                        line.starts_with([' ', '▸'])
+                            && line.trim_start_matches([' ', '▸']).starts_with(name)
+                    })
+                    .count()
+            };
+            assert_eq!(rows(&roots, "Codex "), 10, "{roots}");
+            d.handle(K::Enter, db);
+            let children = screen(&mut d, 80, 24);
+            assert_eq!(rows(&children, "Helper "), 9, "{children}");
+            for h in [35, 50] {
+                let tall = screen(&mut d, 100, h);
+                assert_eq!(rows(&tall, "Helper "), h as usize - 15);
+                assert!(tall.lines().last().unwrap().contains("Tab chart"));
+            }
+            for _ in 0..11 {
+                d.handle(K::PageDown, db);
+            }
+            assert_eq!(d.selected, d.keys.len() - 1);
+            assert!(
+                screen(&mut d, 80, 24)
+                    .lines()
+                    .any(|line| line.starts_with('▸') && line.contains("Helper"))
+            );
+        }
+    }
+
+    #[test]
+    fn live_context_defaults_on_and_hides_on_toggle_or_pause() {
+        let mut tmp = Db::new();
+        let db = &mut tmp.store;
+        db.append(&sample(now(), &[("Codex", 4)])).unwrap();
+        for mode in ['1', 't'] {
+            let mut d = load(db);
+            d.handle(K::Char(mode), db);
+            d.handle(K::Enter, db);
+            d.context
+                .labels
+                .insert("0:1".into(), "Herdr · payments".into());
+            assert!(screen(&mut d, 80, 24).contains("Herdr · payments"));
+            d.handle(K::Char('x'), db);
+            assert!(!screen(&mut d, 80, 24).contains("payments"));
+            d.handle(K::Char('x'), db);
+            assert!(screen(&mut d, 80, 24).contains("Codex 0 [Herdr · payments]"));
+            assert!(screen(&mut d, 48, 14).contains("[Herdr ·"));
+            d.handle(K::Char(' '), db);
+            assert!(!screen(&mut d, 80, 24).contains("payments"));
+            d.context.update(None);
+            assert!(d.context.labels.is_empty());
+        }
+    }
+
+    #[test]
+    fn overview_tree_follows_selection_and_pages_without_leaving_chart() {
+        let mut tmp = Db::new();
+        let db = &mut tmp.store;
+        let mut s = sample(now(), &[("Codex", 4); 42]);
+        for r in &mut s.rows[1..41] {
+            r.root = "0:1".into();
+            r.parent = "0:1".into();
+            r.name = "Node".into();
+        }
+        s.rows[2].parent = "1:1".into();
+        s.rows[2].name = "Ruby".into();
+        s.rows[41].family = "Claude".into();
+        s.rows[41].name = "Claude".into();
+        db.append(&s).unwrap();
+        let mut d = load(db);
+        for (w, h) in [(80, 24), (114, 27), (120, 50), (114, 68)] {
+            let home = screen(&mut d, w, h);
+            assert!(home.contains("▸ All harnesses") && home.contains("PROCESSES / All harnesses"));
+            assert!(home.contains(&format!("1–{} of 42", d.tree_rows)));
+            d.handle(K::Down, db);
+            let home = screen(&mut d, w, h);
+            let (_, tree) = home.split_once("ORCHE-PLEXERS").unwrap();
+            assert!(
+                tree.contains("PROCESSES / Codex") && tree.contains("│  └─ Ruby"),
+                "{tree}"
+            );
+            assert!(tree.contains(&format!("1–{} of 41", d.tree_rows)));
+            if h > 30 {
+                assert!(d.tree_rows > 10)
+            }
+            d.handle(K::Char('j'), db);
+            screen(&mut d, w, h);
+            d.handle(K::Char('j'), db);
+            let nested = screen(&mut d, w, h);
+            assert!(nested.contains("▸ │  └─ Ruby"));
+            d.handle(K::Enter, db);
+            assert_eq!(d.selected_key().unwrap(), "2:1");
+            d.handle(K::Esc, db);
+            assert_eq!(screen(&mut d, w, h), nested);
+            for _ in 0..2 {
+                d.handle(K::Char('k'), db);
+                screen(&mut d, w, h);
+            }
+            d.handle(K::PageDown, db);
+            let next = screen(&mut d, w, h);
+            assert!(!next.contains("Ruby") && next.contains("PROCESSES / Codex"));
+            d.handle(K::Down, db);
+            let claude = screen(&mut d, w, h);
+            for section in ["HARNESSES", "ORCHE-PLEXERS", "PROCESSES /"] {
+                let pos = |text: &str| {
+                    text.lines()
+                        .position(|line| line.contains(section))
+                        .unwrap()
+                };
+                assert_eq!(pos(&home), pos(&claude));
+            }
+            assert!(claude.contains("PROCESSES / Claude") && !claude.contains("Node"));
+            d.handle(K::Up, db);
+            assert_eq!(screen(&mut d, w, h), home);
+            d.handle(K::Up, db);
+            let home = screen(&mut d, w, h);
+            for _ in 0..CHARTS.len() {
+                let old = d.panel;
+                d.handle(K::Right, db);
+                assert_eq!(d.panel, (old + 1) % CHARTS.len());
+                assert!(d.path.is_empty());
+            }
+            d.handle(K::Left, db);
+            assert_eq!(d.panel, CHARTS.len() - 1);
+            d.handle(K::Tab, db);
+            assert_eq!(screen(&mut d, w, h), home);
+        }
+    }
+
+    #[test]
+    fn orphan_overlay_tracks_cursor_and_preserves_overview() {
+        let mut tmp = Db::new();
+        let db = &mut tmp.store;
+        let t = now();
+        db.append(&sample(t - 20., &[("Codex", 8)])).unwrap();
+        let mut s = sample(t - 10., &[("Codex", 8)]);
+        s.orphan_tracking = true;
+        db.append(&s).unwrap();
+        let mut s = sample(t, &[(DETACHED, 1048576); 9]);
+        s.orphan_tracking = true;
+        for r in &mut s.rows {
+            r.name = "Playwright MCP".into();
+            r.orphan = Some(Orphan {
+                owner: "Claude".into(),
+                owner_pid: 999,
+                since: t - 360.,
+            });
+        }
+        db.append(&s).unwrap();
+        for (w, h) in [(48, 14), (80, 24), (114, 68)] {
+            let mut d = load(db);
+            let home = screen(&mut d, w, h);
+            assert!(home.contains("⚠"), "{home}");
+            if h >= 24 {
+                assert!(
+                    home.contains("[O] inspect") && home.contains("9.0MiB"),
+                    "{home}"
+                )
+            }
+            d.handle(K::Char('O'), db);
+            let detail = screen(&mut d, w, h);
+            for word in [
+                "POTENTIAL ORPHANS",
+                "6m",
+                "Claude · PID 999",
+                "9.0MiB",
+                "Playwright MCP · PID 0",
+            ] {
+                assert!(detail.contains(word), "{detail}")
+            }
+            d.handle(K::End, db);
+            assert!(screen(&mut d, w, h).contains("Playwright MCP · PID 8"));
+            d.handle(K::Esc, db);
+            assert_eq!(screen(&mut d, w, h), home);
+            d.handle(K::Char(','), db);
+            assert!(!screen(&mut d, w, h).contains("⚠"));
+            d.handle(K::Char('O'), db);
+            assert!(screen(&mut d, w, h).contains("No potential orphans"));
+            d.handle(K::Char('O'), db);
+            d.handle(K::Home, db);
+            d.handle(K::Char('O'), db);
+            assert!(screen(&mut d, w, h).contains("No ownership data"));
+        }
     }
 }

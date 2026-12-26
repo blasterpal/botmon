@@ -3,12 +3,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap as Map;
 
 pub const ALL: &str = "All";
+pub const DETACHED: &str = "Detached";
 pub const UNKNOWN: &str = "Unattributed";
 pub const STEP: u32 = 10;
 pub const PRESSURE: [&str; 3] = ["Normal", "Warning", "Critical"];
 pub type Parts = Map<String, f64>;
 pub type Stats = Map<String, (f64, u64, f64)>;
 pub type PathKey = Vec<String>;
+
+#[derive(Serialize, Deserialize)]
+pub struct Orphan {
+    pub owner: String,
+    pub owner_pid: i32,
+    pub since: f64,
+}
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Row {
@@ -22,6 +30,8 @@ pub struct Row {
     pub cpu: Option<f64>,
     pub rss: u64,
     pub footprint: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orphan: Option<Orphan>,
 }
 #[derive(Default, Serialize, Deserialize)]
 pub struct App {
@@ -52,6 +62,8 @@ pub struct Sample {
     pub ts: f64,
     pub gpu: Option<f64>,
     pub rows: Vec<Row>,
+    #[serde(default)]
+    pub orphan_tracking: bool,
     #[serde(default)]
     pub host: Host,
     #[serde(default)]
@@ -101,6 +113,15 @@ impl Group {
     }
 }
 impl Sample {
+    pub fn orphans(&self) -> Vec<(&Row, &Orphan)> {
+        let mut rows: Vec<_> = self
+            .rows
+            .iter()
+            .filter_map(|r| Some((r, r.orphan.as_ref()?)))
+            .collect();
+        rows.sort_by(|(a, x), (b, y)| x.since.total_cmp(&y.since).then(a.pid.cmp(&b.pid)));
+        rows
+    }
     pub fn groups(&self, path: &[String]) -> Map<String, Group> {
         let mut out = Map::<String, Group>::new();
         for r in &self.rows {

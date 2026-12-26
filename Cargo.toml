@@ -1,12 +1,12 @@
 [package]
 name = "botmon"
 authors = ["Hank Beaver", "Codex"]
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 description = "Monitor resource usage and history for local coding agents on macOS"
 readme = "README.md"
 repository = "https://github.com/blasterpal/botmon"
-include = ["src/**/*.rs", "Cargo.toml", "Cargo.lock", "README.md"]
+include = ["src/**/*.rs", "src/rex.lua", "Cargo.toml", "Cargo.lock", "README.md"]
 publish = false
 
 [dependencies]
