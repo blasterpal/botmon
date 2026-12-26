@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use store::Store;
+const CREDITS: &str = "Built by Hank Beaver and Codex.";
 const NAME: &str = env!("CARGO_PKG_NAME");
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
@@ -22,7 +23,7 @@ fn main() -> Result<()> {
     match cmd.as_str() {
         "-h" | "--help" => {
             println!(
-                "{NAME} • local agent resource monitor for macOS\n\n  {NAME} collect   Save readings every 10 seconds\n  {NAME}           Open the dashboard (? for help, q to quit)\n\nCode written by ChatGPT (OpenAI). Product direction and testing by Hank Beaver."
+                "{NAME} • local agent resource monitor for macOS\n\n  {NAME} collect   Save readings every 10 seconds\n  {NAME}           Open the dashboard (? for help, q to quit)\n\n{CREDITS}"
             );
             return Ok(());
         }

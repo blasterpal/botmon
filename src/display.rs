@@ -104,7 +104,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("m / c", "Sort by RSS / CPU"),
             ("e", "Expand chart or restore"),
             ("r", "Footprint / RSS"),
-            ("Credits", "Code by ChatGPT (OpenAI)"),
+            ("Credits", crate::CREDITS),
         ],
     ),
 ];
